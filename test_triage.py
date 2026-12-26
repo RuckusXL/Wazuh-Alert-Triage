@@ -1,0 +1,79 @@
+import os
+import tempfile
+import unittest
+
+from detections import find_logins_after_failures
+from report import safe
+from triage import get_priority, group_alerts, load_alerts
+
+SAMPLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sample_data", "alerts.json")
+
+
+def make_login(minute, worked, ip="203.0.113.9"):
+    group = "authentication_success" if worked else "authentication_failed"
+    return {
+        "timestamp": f"2026-01-01T10:{minute:02}:00.000+0000",
+        "rule": {"id": "1", "level": 3, "description": "login", "groups": [group]},
+        "agent": {"name": "web-01"},
+        "data": {"srcip": ip, "dstuser": "admin"},
+    }
+
+
+class LoadTests(unittest.TestCase):
+    def test_bad_lines_are_skipped_and_counted(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "alerts.json")
+            with open(path, "w") as f:
+                f.write('{"rule": {"level": 3}}\nnot json\n\n[1, 2]\n')
+            alerts, skipped = load_alerts(path)
+        self.assertEqual((len(alerts), skipped), (1, 2))
+
+
+class PriorityTests(unittest.TestCase):
+    def test_level_boundaries(self):
+        expected = {0: "Low", 6: "Low", 7: "Medium", 11: "Medium", 12: "High", 14: "High", 15: "Critical"}
+        for level, priority in expected.items():
+            self.assertEqual(get_priority({"rule": {"level": level}}), priority, level)
+
+    def test_severe_suricata_alert_is_raised(self):
+        alert = {"rule": {"level": 3}, "data": {"alert": {"severity": "1"}}}
+        self.assertEqual(get_priority(alert), "High")
+
+
+class GroupTests(unittest.TestCase):
+    def test_repeats_are_combined_per_source(self):
+        alerts = [make_login(1, False), make_login(2, False), make_login(3, False, ip="203.0.113.10")]
+        self.assertEqual([g["count"] for g in group_alerts(alerts)], [2, 1])
+
+
+class DetectionTests(unittest.TestCase):
+    def test_login_after_many_failures_is_found(self):
+        alerts = [make_login(m, False) for m in range(5)] + [make_login(6, True)]
+        found = find_logins_after_failures(alerts)
+        self.assertEqual([f["failures"] for f in found], [5])
+
+    def test_a_few_typos_are_not_flagged(self):
+        alerts = [make_login(m, False) for m in range(3)] + [make_login(4, True)]
+        self.assertEqual(find_logins_after_failures(alerts), [])
+
+    def test_old_failures_are_not_counted(self):
+        alerts = [make_login(m, False) for m in range(5)] + [make_login(40, True)]
+        self.assertEqual(find_logins_after_failures(alerts), [])
+
+    def test_login_from_a_different_ip_is_not_flagged(self):
+        alerts = [make_login(m, False) for m in range(5)] + [make_login(6, True, ip="203.0.113.10")]
+        self.assertEqual(find_logins_after_failures(alerts), [])
+
+    def test_sample_data_has_one_possible_compromise(self):
+        alerts, _ = load_alerts(SAMPLE)
+        found = find_logins_after_failures(alerts)
+        self.assertEqual([(f["agent"], f["source_ip"]) for f in found], [("web-01", "203.0.113.50")])
+
+
+class ReportTests(unittest.TestCase):
+    def test_log_text_cannot_add_formatting(self):
+        self.assertEqual(safe("a|b\n<img>"), "a\\|b &lt;img&gt;")
+
+
+if __name__ == "__main__":
+    unittest.main()
