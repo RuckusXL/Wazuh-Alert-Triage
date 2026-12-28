@@ -26,7 +26,7 @@ def count_techniques(alerts):
     return counts.most_common()
 
 
-def write_report(path, alerts, groups, logins):
+def write_report(path, alerts, groups, logins, sprays):
     lines = ["# Alert Triage Report", ""]
 
     times = sorted(str(a["timestamp"]) for a in alerts if a.get("timestamp"))
@@ -34,6 +34,7 @@ def write_report(path, alerts, groups, logins):
     if times:
         lines.append(f"- **Time range:** {safe(times[0])} to {safe(times[-1])}")
     lines.append(f"- **Possible compromises:** {len(logins)}")
+    lines.append(f"- **Password spraying sources:** {len(sprays)}")
 
     if logins:
         lines += ["", "## Possible compromises", ""]
@@ -50,6 +51,24 @@ def write_report(path, alerts, groups, logins):
                 "1. Ask the account owner whether this login was them.",
                 "2. Review what the account did after the login time.",
                 "3. If it wasn't them, isolate the host, block the source IP and reset the password.",
+                "",
+            ]
+
+    if sprays:
+        lines += ["", "## Password spraying (MITRE ATT&CK T1110.003)", ""]
+        for spray in sprays:
+            lines += [
+                f"### {safe(spray['source_ip'])}: {len(spray['users'])} accounts tried",
+                "",
+                f"- **Hosts:** {safe(', '.join(spray['hosts']))}",
+                f"- **Accounts:** {safe(', '.join(spray['users']))}",
+                f"- **First attempt:** {safe(spray['first_seen'])}",
+                "",
+                "Suggested first checks:",
+                "",
+                "1. Look for any successful login from this IP.",
+                "2. Check whether the accounts exist, and reset any with weak passwords.",
+                "3. Block the source IP if it has no business reason to connect.",
                 "",
             ]
 

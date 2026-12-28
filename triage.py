@@ -4,7 +4,7 @@ import argparse
 import json
 import sys
 
-from detections import find_logins_after_failures
+from detections import find_logins_after_failures, find_password_spraying
 from report import write_report
 
 PRIORITIES = ["Low", "Medium", "High", "Critical"]
@@ -140,6 +140,7 @@ def main():
     lowest = PRIORITIES.index(args.min_priority.capitalize())
     shown = [g for g in groups if PRIORITIES.index(g["priority"]) >= lowest]
     logins = find_logins_after_failures(alerts)
+    sprays = find_password_spraying(alerts)
 
     print(f"\n{len(alerts)} alerts in {len(groups)} groups")
     if skipped:
@@ -149,12 +150,16 @@ def main():
         print(f"\n[!] POSSIBLE COMPROMISE on {clean(login['agent'])}: {clean(login['source_ip'])} "
               f"logged in as '{clean(login['user'])}' after {login['failures']} failed attempts")
 
+    for spray in sprays:
+        print(f"\n[!] PASSWORD SPRAYING from {clean(spray['source_ip'])}: tried {len(spray['users'])} accounts "
+              f"on {clean(', '.join(spray['hosts']))}")
+
     print()
     print_groups(shown)
 
     if args.report:
         try:
-            write_report(args.report, alerts, shown, logins)
+            write_report(args.report, alerts, shown, logins, sprays)
         except OSError as error:
             parser.error(f"can't write {args.report}: {error.strerror}")
         print(f"\nReport saved to {args.report}")
