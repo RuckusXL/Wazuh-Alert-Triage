@@ -2,20 +2,20 @@ import os
 import tempfile
 import unittest
 
-from detections import find_logins_after_failures
+from detections import find_logins_after_failures, find_password_spraying
 from report import safe
 from triage import get_priority, group_alerts, load_alerts
 
 SAMPLE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "sample_data", "alerts.json")
 
 
-def make_login(minute, worked, ip="203.0.113.9"):
+def make_login(minute, worked, ip="203.0.113.9", user="admin"):
     group = "authentication_success" if worked else "authentication_failed"
     return {
         "timestamp": f"2026-01-01T10:{minute:02}:00.000+0000",
         "rule": {"id": "1", "level": 3, "description": "login", "groups": [group]},
         "agent": {"name": "web-01"},
-        "data": {"srcip": ip, "dstuser": "admin"},
+        "data": {"srcip": ip, "dstuser": user},
     }
 
 
@@ -68,6 +68,31 @@ class DetectionTests(unittest.TestCase):
         alerts, _ = load_alerts(SAMPLE)
         found = find_logins_after_failures(alerts)
         self.assertEqual([(f["agent"], f["source_ip"]) for f in found], [("web-01", "203.0.113.50")])
+
+
+class SprayingTests(unittest.TestCase):
+    def test_many_accounts_from_one_ip_is_found(self):
+        alerts = [make_login(m, False, user=f"user{m}") for m in range(5)]
+        found = find_password_spraying(alerts)
+        self.assertEqual([len(f["users"]) for f in found], [5])
+
+    def test_many_failures_on_one_account_is_not_spraying(self):
+        alerts = [make_login(m, False) for m in range(9)]
+        self.assertEqual(find_password_spraying(alerts), [])
+
+    def test_attempts_spread_over_a_long_time_are_not_counted(self):
+        alerts = [make_login(m * 10, False, user=f"user{m}") for m in range(6)]
+        self.assertEqual(find_password_spraying(alerts), [])
+
+    def test_accounts_that_do_not_exist_are_counted(self):
+        alerts = [make_login(m, False, user=f"user{m}") for m in range(5)]
+        for alert in alerts:
+            alert["data"]["srcuser"] = alert["data"].pop("dstuser")
+        self.assertEqual(len(find_password_spraying(alerts)), 1)
+
+    def test_sample_data_has_one_spraying_source(self):
+        alerts, _ = load_alerts(SAMPLE)
+        self.assertEqual([f["source_ip"] for f in find_password_spraying(alerts)], ["198.51.100.77"])
 
 
 class ReportTests(unittest.TestCase):
