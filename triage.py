@@ -5,6 +5,7 @@ import json
 import sys
 
 from detections import find_logins_after_failures, find_password_spraying
+from fields import get_agent, get_source_ip
 from report import write_report
 
 PRIORITIES = ["Low", "Medium", "High", "Critical"]
@@ -65,15 +66,6 @@ def get_priority(alert):
     return max(priority, from_suricata, key=PRIORITIES.index)
 
 
-def get_source_ip(alert):
-    data = alert.get("data") or {}
-    return data.get("srcip") or data.get("src_ip") or "-"
-
-
-def get_agent(alert):
-    return (alert.get("agent") or {}).get("name") or "unknown"
-
-
 def get_description(alert):
     signature = suricata_alert(alert).get("signature")
     return signature or alert["rule"].get("description") or "No description"
@@ -92,7 +84,7 @@ def group_alerts(alerts):
     """Combine repeats of the same alert from the same source on the same host."""
     groups = {}
     for alert in alerts:
-        key = (alert["rule"].get("id"), get_description(alert), get_agent(alert), get_source_ip(alert))
+        key = (alert["rule"].get("id"), get_description(alert), get_agent(alert), get_source_ip(alert) or "-")
         time = str(alert.get("timestamp") or "")
         if key not in groups:
             groups[key] = {

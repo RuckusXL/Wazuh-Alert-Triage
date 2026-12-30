@@ -3,6 +3,7 @@ import tempfile
 import unittest
 
 from detections import find_logins_after_failures, find_password_spraying
+from fields import get_source_ip, get_user
 from report import safe
 from triage import get_priority, group_alerts, load_alerts
 
@@ -17,6 +18,12 @@ def make_login(minute, worked, ip="203.0.113.9", user="admin"):
         "agent": {"name": "web-01"},
         "data": {"srcip": ip, "dstuser": user},
     }
+
+
+def make_windows_login(minute, worked, ip="203.0.113.9", user="Admin"):
+    alert = make_login(minute, worked)
+    alert["data"] = {"win": {"eventdata": {"ipAddress": ip, "targetUserName": user}}}
+    return alert
 
 
 class LoadTests(unittest.TestCase):
@@ -46,6 +53,28 @@ class GroupTests(unittest.TestCase):
         self.assertEqual([g["count"] for g in group_alerts(alerts)], [2, 1])
 
 
+class WindowsTests(unittest.TestCase):
+    def test_ip_and_user_are_found(self):
+        alert = make_windows_login(1, False, ip="::ffff:10.0.0.5")
+        self.assertEqual((get_source_ip(alert), get_user(alert)), ("10.0.0.5", "admin"))
+
+    def test_local_login_has_no_source_ip(self):
+        self.assertIsNone(get_source_ip(make_windows_login(1, False, ip="-")))
+
+    def test_login_after_many_failures_is_found(self):
+        alerts = [make_windows_login(m, False) for m in range(5)] + [make_windows_login(6, True)]
+        self.assertEqual(len(find_logins_after_failures(alerts)), 1)
+
+    def test_local_typos_are_not_flagged(self):
+        alerts = [make_windows_login(m, False, ip="-") for m in range(5)] + [make_windows_login(6, True, ip="-")]
+        self.assertEqual(find_logins_after_failures(alerts), [])
+
+    def test_spraying_ignores_username_case(self):
+        users = ["admin", "Admin", "ADMIN", "guest", "Guest"]
+        alerts = [make_windows_login(m, False, user=u) for m, u in enumerate(users)]
+        self.assertEqual(find_password_spraying(alerts), [])
+
+
 class DetectionTests(unittest.TestCase):
     def test_login_after_many_failures_is_found(self):
         alerts = [make_login(m, False) for m in range(5)] + [make_login(6, True)]
@@ -64,10 +93,10 @@ class DetectionTests(unittest.TestCase):
         alerts = [make_login(m, False) for m in range(5)] + [make_login(6, True, ip="203.0.113.10")]
         self.assertEqual(find_logins_after_failures(alerts), [])
 
-    def test_sample_data_has_one_possible_compromise(self):
+    def test_sample_data_has_two_possible_compromises(self):
         alerts, _ = load_alerts(SAMPLE)
         found = find_logins_after_failures(alerts)
-        self.assertEqual([(f["agent"], f["source_ip"]) for f in found], [("web-01", "203.0.113.50")])
+        self.assertEqual([(f["agent"], f["source_ip"]) for f in found], [("web-01", "203.0.113.50"), ("win-01", "192.0.2.44")])
 
 
 class SprayingTests(unittest.TestCase):

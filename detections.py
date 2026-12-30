@@ -2,6 +2,8 @@
 
 from datetime import datetime, timedelta
 
+from fields import get_agent, get_source_ip, get_user
+
 
 def get_time(alert):
     try:
@@ -27,12 +29,11 @@ def find_logins_after_failures(alerts, threshold=5, window_minutes=10):
     failures = {}
     found = []
     for time, alert in sort_by_time(alerts):
-        data = alert.get("data") or {}
-        source_ip = data.get("srcip")
+        source_ip = get_source_ip(alert)
         if not source_ip:
             continue
 
-        agent = (alert.get("agent") or {}).get("name") or "unknown"
+        agent = get_agent(alert)
         key = (agent, source_ip)
         rule_groups = alert["rule"].get("groups") or []
 
@@ -44,7 +45,7 @@ def find_logins_after_failures(alerts, threshold=5, window_minutes=10):
                 found.append({
                     "agent": agent,
                     "source_ip": source_ip,
-                    "user": data.get("dstuser") or "unknown",
+                    "user": get_user(alert) or "unknown",
                     "failures": len(recent),
                     "time": alert["timestamp"],
                 })
@@ -61,13 +62,11 @@ def find_password_spraying(alerts, threshold=5, window_minutes=10):
 
     attempts = {}
     for time, alert in sort_by_time(alerts):
-        data = alert.get("data") or {}
-        # Wazuh uses srcuser instead of dstuser when the account doesn't exist
-        user = data.get("dstuser") or data.get("srcuser")
+        source_ip = get_source_ip(alert)
+        user = get_user(alert)
         rule_groups = alert["rule"].get("groups") or []
-        if data.get("srcip") and user and "authentication_failed" in rule_groups:
-            host = (alert.get("agent") or {}).get("name") or "unknown"
-            attempts.setdefault(data["srcip"], []).append((time, user, host))
+        if source_ip and user and "authentication_failed" in rule_groups:
+            attempts.setdefault(source_ip, []).append((time, user, get_agent(alert)))
 
     found = []
     for source_ip, tries in attempts.items():
