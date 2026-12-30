@@ -3,4 +3,5 @@ report.md
 
 # Real alerts can hold private data, so only the sample file is tracked
 *.json
+*.gz
 !sample_data/alerts.json

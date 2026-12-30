@@ -1,3 +1,4 @@
+import gzip
 import os
 import tempfile
 import unittest
@@ -34,6 +35,14 @@ class LoadTests(unittest.TestCase):
                 f.write('{"rule": {"level": 3}}\nnot json\n\n[1, 2]\n')
             alerts, skipped = load_alerts(path)
         self.assertEqual((len(alerts), skipped), (1, 2))
+
+    def test_compressed_files_can_be_read(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = os.path.join(folder, "alerts.json.gz")
+            with gzip.open(path, "wt") as f:
+                f.write('{"rule": {"level": 3}}\n')
+            alerts, _ = load_alerts(path)
+        self.assertEqual(len(alerts), 1)
 
 
 class PriorityTests(unittest.TestCase):

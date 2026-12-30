@@ -1,6 +1,7 @@
 """Triage Wazuh alerts: read, prioritize and group them so the worst come first."""
 
 import argparse
+import gzip
 import json
 import sys
 
@@ -14,11 +15,13 @@ PRIORITIES = ["Low", "Medium", "High", "Critical"]
 def load_alerts(path):
     """Read a Wazuh alerts.json file, which holds one JSON alert per line.
 
+    Wazuh compresses older alerts, so files ending in .gz work too.
     Returns the alerts and how many lines couldn't be read.
     """
     alerts = []
     skipped = 0
-    with open(path, encoding="utf-8", errors="replace") as f:
+    open_file = gzip.open if path.lower().endswith(".gz") else open
+    with open_file(path, "rt", encoding="utf-8", errors="replace") as f:
         for line in f:
             if not line.strip():
                 continue
@@ -114,7 +117,7 @@ def print_groups(groups):
 
 def main():
     parser = argparse.ArgumentParser(description="Triage a Wazuh alerts.json file.")
-    parser.add_argument("file", help="path to a Wazuh alerts.json file")
+    parser.add_argument("file", help="path to a Wazuh alerts.json or .json.gz file")
     parser.add_argument("--min-priority", choices=[p.lower() for p in PRIORITIES], default="low",
                         help="hide alert groups below this priority")
     parser.add_argument("--report", metavar="FILE", help="also save a Markdown report")
@@ -125,8 +128,8 @@ def main():
 
     try:
         alerts, skipped = load_alerts(args.file)
-    except OSError as error:
-        parser.error(f"can't read {args.file}: {error.strerror}")
+    except (OSError, EOFError) as error:
+        parser.error(f"can't read {args.file}: {getattr(error, 'strerror', None) or error}")
 
     groups = group_alerts(alerts)
     lowest = PRIORITIES.index(args.min_priority.capitalize())
